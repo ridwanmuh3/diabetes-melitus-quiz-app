@@ -7,8 +7,8 @@ import { RouterView } from 'vue-router'
     <div class="w-full max-w-full">
       <RouterView v-slot="{ Component }">
         <Transition
-          enter-active-class="transition-opacity duration-300 ease-in-out"
-          leave-active-class="transition-opacity duration-300 ease-in-out"
+          enter-active-class="transition-opacity duration-200 ease-in-out"
+          leave-active-class="transition-opacity duration-200 ease-in-out"
           enter-from-class="opacity-0"
           leave-to-class="opacity-0"
           mode="out-in"

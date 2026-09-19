@@ -1,7 +1,8 @@
 <script setup>
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuiz } from '../stores/quiz'
+import BaseButton from '../components/BaseButton.vue'
 
 const router = useRouter()
 const quiz = useQuiz()
@@ -9,6 +10,8 @@ const quiz = useQuiz()
 const selectedIndex = ref(-1)
 const showSolution = ref(false)
 const answered = ref(false)
+const questionHeadingEl = useTemplateRef('questionHeadingEl')
+const solutionHeadingEl = useTemplateRef('solutionHeadingEl')
 
 const isCorrect = computed(
   () => selectedIndex.value === quiz.currentQuestion.value?.correctAnswerIndex,
@@ -23,9 +26,26 @@ const correctAnswerText = computed(() => {
   return q?.answers[q.correctAnswerIndex] ?? ''
 })
 
+// Nilai polos untuk template (auto-unwrap aman di v-for/aria)
+const currentStep = computed(() => quiz.questionNumber.value)
+const totalSteps = computed(() => quiz.totalQuestions)
+
 function selectAnswer(index) {
   if (answered.value) return
   selectedIndex.value = index
+}
+
+function onOptionKeydown(e, index) {
+  const total = quiz.currentQuestion.value?.answers.length ?? 0
+  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+    e.preventDefault()
+    const next = (index + 1) % total
+    document.getElementById(`option-${next}`)?.focus()
+  } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+    e.preventDefault()
+    const prev = (index - 1 + total) % total
+    document.getElementById(`option-${prev}`)?.focus()
+  }
 }
 
 function submitAnswer() {
@@ -33,7 +53,6 @@ function submitAnswer() {
   answered.value = true
   quiz.submitAnswer(selectedIndex.value)
   showSolution.value = true
-  nextTick(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
 }
 
 function handleNext() {
@@ -47,108 +66,168 @@ function handleNext() {
   showSolution.value = false
   answered.value = false
   selectedIndex.value = -1
-  nextTick(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
 }
+
+watch(showSolution, (solved) => {
+  nextTick(() => {
+    if (solved) {
+      solutionHeadingEl.value?.focus()
+      document.getElementById('pembahasan')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    } else {
+      questionHeadingEl.value?.focus()
+    }
+  })
+})
 </script>
 
 <template>
   <div class="relative w-full max-w-full min-h-screen flex flex-col items-center">
+    <!-- Progress -->
+    <div class="w-full max-w-105 px-4 pt-5">
+      <div class="flex items-center justify-between gap-3 mb-2.5">
+        <p class="text-primary font-semibold text-xs tracking-[0.02em]" aria-live="polite">
+          Soal {{ currentStep }} dari {{ totalSteps }}
+        </p>
+        <p v-if="quiz.questionSource.value === 'local'" class="text-xs text-muted font-medium shrink-0 ms-3">
+          Mode offline
+        </p>
+      </div>
+      <div
+        class="flex gap-1"
+        role="progressbar"
+        :aria-valuenow="currentStep"
+        aria-valuemin="1"
+        :aria-valuemax="totalSteps"
+        :aria-label="`Soal ${currentStep} dari ${totalSteps}`"
+      >
+        <div
+          v-for="n in totalSteps"
+          :key="n"
+          :class="[
+            'h-1.5 flex-1 rounded-full transition duration-300 ease-out',
+            n < currentStep
+              ? 'bg-secondary'
+              : n === currentStep
+                ? 'bg-primary'
+                : 'bg-hairline',
+          ]"
+        ></div>
+      </div>
+    </div>
+
     <Transition
-      enter-active-class="transition-all duration-[400ms] ease-in-out"
-      leave-active-class="transition-all duration-[400ms] ease-in-out"
-      enter-from-class="opacity-0 translate-x-5"
-      leave-to-class="opacity-0 -translate-x-5"
+      enter-active-class="transition-opacity duration-200 ease-in-out"
+      leave-active-class="transition-opacity duration-200 ease-in-out"
+      enter-from-class="opacity-0"
+      leave-to-class="opacity-0"
       mode="out-in"
     >
       <!-- Question View -->
       <article
         v-if="!showSolution"
         key="quiz"
-        class="w-full max-w-105 h-auto px-4 py-12 flex flex-col gap-4"
+        class="w-full max-w-105 h-auto px-4 pt-5 pb-28 flex flex-col gap-4"
       >
-        <div class="flex flex-col gap-2">
-          <h2 class="text-secondary font-bold text-sm">
-            Pertanyaan {{ quiz.questionNumber.value }} dari
-            {{ quiz.totalQuestions }}
+        <div class="flex flex-col gap-3">
+          <h2
+            ref="questionHeadingEl"
+            tabindex="-1"
+            class="font-display text-ink text-xl font-semibold tracking-tight text-left outline-none"
+          >
+            Soal {{ quiz.questionNumber.value }}
           </h2>
+          <p
+            class="text-base text-body text-left text-pretty leading-7.5"
+            v-html="quiz.currentQuestion.value?.text"
+          ></p>
           <div
             v-if="quiz.currentQuestion.value?.image"
             class="max-w-full max-h-75 flex justify-center py-2"
           >
-            <img :src="quiz.currentQuestion.value.image" alt="Question image" />
+            <img
+              :src="quiz.currentQuestion.value.image"
+              alt="Gambar pendukung soal"
+              class="rounded-card border border-hairline"
+              loading="lazy"
+              width="420"
+              height="280"
+            />
           </div>
-          <p
-            class="text-base text-body text-justify leading-7.5"
-            v-html="quiz.currentQuestion.value?.text"
-          ></p>
         </div>
 
         <!-- Answer Options -->
-        <div class="flex flex-col gap-4">
-          <label
+        <fieldset class="flex flex-col gap-3">
+          <legend class="sr-only">
+            Pilihan jawaban soal {{ quiz.questionNumber.value }}
+          </legend>
+          <div
             v-for="(answer, index) in quiz.currentQuestion.value?.answers"
             :key="index"
+            :id="`option-${index}`"
+            tabindex="0"
+            role="radio"
+            :aria-checked="selectedIndex === index ? 'true' : 'false'"
             :class="[
-              'relative px-5 py-5 flex items-center gap-4 border rounded-lg cursor-pointer transition-all ease-in-out duration-200',
+              'relative px-4 py-4 flex items-center gap-3 bg-card border rounded-card cursor-pointer transition duration-200 outline-none active:scale-[0.99] focus-visible:shadow-focus',
               selectedIndex === index
-                ? 'border-primary bg-option-box'
-                : 'border-muted bg-white hover:bg-primary/15',
+                ? 'border-primary bg-primary-subtle'
+                : 'border-hairline hover:border-strong hover:shadow-lift',
             ]"
             @click="selectAnswer(index)"
+            @keydown="onOptionKeydown($event, index)"
+            @keydown.enter.prevent="selectAnswer(index)"
+            @keydown.space.prevent="selectAnswer(index)"
           >
             <span
               :class="[
-                'w-5 h-5 shrink-0 rounded-full border border-solid',
-                selectedIndex === index ? 'border-primary' : 'border-muted',
+                'w-[18px] h-[18px] shrink-0 rounded-full border-[1.5px] border-solid flex items-center justify-center transition duration-150',
+                selectedIndex === index ? 'border-primary' : 'border-strong',
               ]"
+              aria-hidden="true"
             >
               <span
                 v-if="selectedIndex === index"
-                class="block w-3/5 h-3/5 mx-auto mt-[20%] bg-primary rounded-full"
+                class="block w-2 h-2 bg-primary rounded-full"
               ></span>
             </span>
-            <p class="text-body text-base text-justify whitespace-pre-line">{{ answer }}</p>
-          </label>
-        </div>
-
-        <!-- Submit Button -->
-        <Transition
-          enter-active-class="transition-opacity duration-300 ease-in-out"
-          leave-active-class="transition-opacity duration-300 ease-in-out"
-          enter-from-class="opacity-0"
-          leave-to-class="opacity-0"
-        >
-          <div v-if="selectedIndex >= 0" class="flex">
-            <button
-              class="w-full bg-primary py-4 text-off-white font-bold text-xl rounded-lg shadow-[inset_0_-7px_1px_rgba(31,54,75,0.4)] hover:shadow-none hover:bg-primary/90 transition-all ease-in-out duration-500"
-              type="button"
-              @click="submitAnswer"
-            >
-              Jawab Sekarang
-            </button>
+            <p class="text-ink text-base text-left whitespace-pre-line">{{ answer }}</p>
           </div>
-        </Transition>
+        </fieldset>
+
+        <!-- Submit Button: selalu render, anti layout-shift -->
+        <div class="fixed bottom-0 inset-x-0 z-10 bg-card/95 backdrop-blur border-t border-hairline px-4 py-3">
+          <div class="max-w-105 mx-auto">
+            <BaseButton type="button" :disabled="selectedIndex < 0" @click="submitAnswer">
+              Jawab sekarang
+            </BaseButton>
+          </div>
+        </div>
       </article>
 
       <!-- Solution View -->
       <article
         v-else
         key="solution"
-        class="w-full max-w-105 h-auto px-4 py-12 items-center justify-center flex flex-col gap-8"
+        class="w-full max-w-105 h-auto px-4 pt-4 pb-28 items-center justify-center flex flex-col gap-8"
       >
-        <h1 class="text-4xl text-body font-bold capitalize leading-11.25 text-center">
+        <h1
+          ref="solutionHeadingEl"
+          tabindex="-1"
+          class="font-display text-ink text-4xl font-bold tracking-tight leading-[1.05] text-center outline-none"
+          aria-live="polite"
+        >
           <template v-if="!isCorrect">
-            Oops, Jawaban Kamu <br />
-            <span class="text-wrong">
-              Masih Salah
-              <img class="inline" src="/img/sad.png" alt="Sad" />
+            Ups, jawaban kamu <br />
+            <span class="text-danger">
+              Masih salah
+              <img class="inline animate-pop" src="/img/sad.png" alt="" width="32" height="32" loading="lazy" />
             </span>
           </template>
           <template v-else>
-            Yay, Jawaban Kamu <br />
-            <span class="text-correct">
-              Sudah Benar
-              <img class="inline" src="/img/smile.png" alt="Smile" />
+            Yeay, jawaban kamu <br />
+            <span class="text-success">
+              Sudah benar
+              <img class="inline animate-pop" src="/img/smile.png" alt="" width="32" height="32" loading="lazy" />
             </span>
           </template>
         </h1>
@@ -156,9 +235,9 @@ function handleNext() {
         <div class="w-full text-body flex flex-col text-lg gap-4">
           <!-- Question -->
           <div class="flex flex-col">
-            <h2 class="font-bold capitalize text-lg">soal</h2>
+            <h2 class="font-semibold text-lg text-ink">Soal</h2>
             <p
-              class="leading-7.5 text-base text-justify"
+              class="leading-7.5 text-base text-left text-pretty"
               v-html="quiz.currentQuestion.value?.text"
             ></p>
           </div>
@@ -166,16 +245,19 @@ function handleNext() {
           <div class="flex flex-col gap-5">
             <!-- User's Wrong Answer -->
             <div v-if="!isCorrect" class="flex flex-col gap-1.5">
-              <h2 class="font-bold text-lg capitalize">jawaban kamu</h2>
+              <h2 class="font-semibold text-lg text-ink">Jawaban kamu</h2>
               <div
-                class="relative w-full py-5 px-5 bg-wrong-box border border-wrong-border rounded-lg flex items-center justify-between"
+                class="relative w-full py-5 px-5 bg-danger-bg border border-danger rounded-card flex items-center justify-between"
               >
-                <p class="text-base leading-7.5 whitespace-pre-line">{{ selectedAnswerText }}</p>
-                <div class="absolute w-fit z-2 -right-3.5 -top-3.5">
+                <p class="text-base leading-7.5 whitespace-pre-line text-ink">{{ selectedAnswerText }}</p>
+                <div class="absolute w-fit z-2 -right-3.5 -top-3.5" aria-hidden="true">
                   <img
                     class="select-none"
                     src="/img/cancel-bg.png"
                     alt=""
+                    width="32"
+                    height="32"
+                    loading="lazy"
                     draggable="false"
                   />
                 </div>
@@ -184,20 +266,23 @@ function handleNext() {
 
             <!-- Correct Answer -->
             <div class="flex flex-col gap-1.5">
-              <h2 class="font-bold text-lg capitalize">
-                {{ isCorrect ? 'jawaban kamu' : 'jawaban yang benar' }}
+              <h2 class="font-semibold text-lg text-ink">
+                {{ isCorrect ? 'Jawaban kamu' : 'Jawaban yang benar' }}
               </h2>
               <div
-                class="relative w-full py-5 px-5 bg-correct-box border border-correct-border rounded-lg flex items-center justify-between"
+                class="relative w-full py-5 px-5 bg-success-bg border border-success rounded-card flex items-center justify-between"
               >
-                <p class="flex-1 basis-62.5 overflow-hidden text-base leading-7.5 whitespace-pre-line">
+                <p class="flex-1 basis-62.5 overflow-hidden text-base leading-7.5 whitespace-pre-line text-ink">
                   {{ isCorrect ? selectedAnswerText : correctAnswerText }}
                 </p>
-                <div class="absolute z-2 -right-3.5 -top-3.5">
+                <div class="absolute z-2 -right-3.5 -top-3.5" aria-hidden="true">
                   <img
                     class="select-none"
                     src="/img/checkmark-bg.png"
                     alt=""
+                    width="32"
+                    height="32"
+                    loading="lazy"
                     draggable="false"
                   />
                 </div>
@@ -206,24 +291,22 @@ function handleNext() {
           </div>
 
           <!-- Explanation -->
-          <div class="flex flex-col">
-            <h2 class="font-bold text-lg capitalize">pembahasan</h2>
-            <p
-              class="text-justify text-base leading-7.5"
+          <div id="pembahasan" class="flex flex-col scroll-mt-24">
+            <h2 class="font-semibold text-lg text-ink">Pembahasan</h2>
+            <div
+              class="prose-quiz text-left text-pretty text-base leading-7.5"
               v-html="quiz.currentQuestion.value?.explanation"
-            ></p>
+            ></div>
           </div>
         </div>
 
-        <!-- Next Button -->
-        <div class="w-full">
-          <button
-            class="flex shrink-0 max-w-full font-bold text-xl justify-center items-center gap-3 w-full py-4 bg-primary text-off-white rounded-lg transition-all ease-in-out duration-200 shadow-[inset_0_-7px_1px_rgba(31,54,75,0.6)] hover:shadow-none hover:bg-primary/90 capitalize"
-            type="button"
-            @click="handleNext"
-          >
-            {{ quiz.isLastQuestion.value ? 'submit now' : 'next question' }}
-          </button>
+        <!-- Sticky lanjut -->
+        <div class="fixed bottom-0 inset-x-0 z-10 bg-card/95 backdrop-blur border-t border-hairline px-4 py-3">
+          <div class="max-w-105 mx-auto">
+            <BaseButton type="button" @click="handleNext">
+              {{ quiz.isLastQuestion.value ? 'Lihat nilai' : 'Lanjut' }}
+            </BaseButton>
+          </div>
         </div>
       </article>
     </Transition>
